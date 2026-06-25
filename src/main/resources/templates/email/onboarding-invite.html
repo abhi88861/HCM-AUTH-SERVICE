@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+
+<div th:fragment="content">
+    <h1 style="margin:0 0 16px;font-size:22px;font-weight:600;color:#111827;">
+        Hi <span th:text="${candidateFirstName}">there</span>,
+    </h1>
+
+    <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#374151;">
+        Thanks for accepting our offer at
+        <strong th:text="${tenant.name}">our company</strong>!
+        To make your first day smooth, we need a few personal details and documents from you.
+    </p>
+
+    <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#374151;">
+        Click the button below to fill out your onboarding form. The link is
+        unique to you and expires on
+        <strong th:text="${#temporals.format(expiresAt, 'd MMM yyyy')}">expiry</strong>.
+    </p>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;width:100%;">
+        <tr>
+            <td align="center">
+                <a th:href="${formUrl}"
+                   style="display:inline-block;padding:14px 32px;background:#6366f1;color:#ffffff;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;">
+                    Start your onboarding
+                </a>
+            </td>
+        </tr>
+    </table>
+
+    <h2 style="margin:24px 0 12px;font-size:16px;font-weight:600;color:#111827;">What you'll need</h2>
+    <ul style="margin:0 0 16px;padding-left:20px;font-size:14px;line-height:1.7;color:#374151;">
+        <li>Personal details (DOB, contact, emergency contact)</li>
+        <li>PAN card and Aadhaar number</li>
+        <li>Education + experience documents (PDFs)</li>
+        <li>Bank account details for payroll</li>
+        <li>A passport-size photo</li>
+    </ul>
+
+    <div style="margin:24px 0;padding:16px;background:#eef2ff;border-left:4px solid #6366f1;border-radius:4px;">
+        <p style="margin:0;font-size:13px;color:#3730a3;">
+            <strong>Privacy:</strong> Documents are encrypted at rest and only visible to your HR team.
+            Sensitive fields (PAN, Aadhaar) are encrypted before being stored.
+        </p>
+    </div>
+
+    <p style="margin:24px 0 0;font-size:14px;color:#6b7280;">
+        Questions? Reply to this email — we're here to help.
+    </p>
+</div>
+
+</body>
+</html>

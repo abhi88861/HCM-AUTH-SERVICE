@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+
+<div th:fragment="content">
+    <h1 style="margin:0 0 16px;font-size:22px;font-weight:600;color:#111827;">
+        Welcome to <span th:text="${tenant.name}">your new team</span>,
+        <span th:text="${employeeFirstName}">there</span>!
+    </h1>
+
+    <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#374151;">
+        <span th:text="${invitedByName}">Your HR Admin</span> has created your account on
+        <strong th:text="${tenant.name}">the company</strong>'s HR portal.
+        Sign in to complete your profile, view your offer details, and access
+        attendance, leave, and payroll.
+    </p>
+
+    <h2 style="margin:24px 0 12px;font-size:16px;font-weight:600;color:#111827;">Your login</h2>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px;width:100%;font-size:14px;">
+        <tr>
+            <td style="padding:8px 0;color:#6b7280;width:140px;">Email</td>
+            <td style="padding:8px 0;color:#111827;font-weight:500;" th:text="${employeeEmail}">name@example.com</td>
+        </tr>
+        <tr>
+            <td style="padding:8px 0;color:#6b7280;">Temporary password</td>
+            <td style="padding:8px 0;color:#111827;font-family:'SF Mono','Consolas',monospace;font-weight:500;"
+                th:text="${temporaryPassword}">TempPass123</td>
+        </tr>
+        <tr>
+            <td style="padding:8px 0;color:#6b7280;">Sign-in URL</td>
+            <td style="padding:8px 0;">
+                <a th:href="${brandedUrl}" th:text="${brandedUrl}"
+                   style="color:#6366f1;text-decoration:none;">https://acme.hcmplatform.com</a>
+            </td>
+        </tr>
+    </table>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0;width:100%;">
+        <tr>
+            <td align="center">
+                <a th:href="${brandedUrl}"
+                   style="display:inline-block;padding:14px 28px;background:#6366f1;color:#ffffff;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;">
+                    Sign in &amp; set your password
+                </a>
+            </td>
+        </tr>
+    </table>
+
+    <div style="margin:24px 0;padding:16px;background:#eef2ff;border-left:4px solid #6366f1;border-radius:4px;">
+        <p style="margin:0;font-size:14px;color:#3730a3;">
+            For security, please change your password on first sign-in. Your temporary
+            password expires in <strong>7 days</strong>.
+        </p>
+    </div>
+
+    <p style="margin:24px 0 0;font-size:14px;color:#6b7280;">
+        If anything doesn't look right, contact your HR team or reply to this email.
+    </p>
+</div>
+
+</body>
+</html>

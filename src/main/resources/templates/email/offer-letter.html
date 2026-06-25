@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+
+<div th:fragment="content">
+    <h1 style="margin:0 0 16px;font-size:22px;font-weight:600;color:#111827;">
+        Congratulations, <span th:text="${candidateFirstName}">there</span>!
+    </h1>
+
+    <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#374151;">
+        We're delighted to extend an offer for the role of
+        <strong th:text="${positionTitle}">Position</strong>
+        at <strong th:text="${tenant.name}">our company</strong>.
+    </p>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0"
+           style="margin:24px 0;width:100%;font-size:14px;background:#f9fafb;border-radius:6px;">
+        <tr>
+            <td style="padding:12px 16px;color:#6b7280;width:180px;">Position</td>
+            <td style="padding:12px 16px;color:#111827;font-weight:500;" th:text="${positionTitle}">Software Engineer</td>
+        </tr>
+        <tr>
+            <td style="padding:12px 16px;color:#6b7280;">Department</td>
+            <td style="padding:12px 16px;color:#111827;font-weight:500;" th:text="${departmentName}">Engineering</td>
+        </tr>
+        <tr>
+            <td style="padding:12px 16px;color:#6b7280;">Location</td>
+            <td style="padding:12px 16px;color:#111827;font-weight:500;" th:text="${locationName}">Bangalore</td>
+        </tr>
+        <tr>
+            <td style="padding:12px 16px;color:#6b7280;">Employment type</td>
+            <td style="padding:12px 16px;color:#111827;font-weight:500;" th:text="${employmentType}">Full-time</td>
+        </tr>
+        <tr>
+            <td style="padding:12px 16px;color:#6b7280;">Proposed joining date</td>
+            <td style="padding:12px 16px;color:#111827;font-weight:500;"
+                th:text="${#temporals.format(joiningDate, 'd MMM yyyy')}">1 Jul 2026</td>
+        </tr>
+        <tr>
+            <td style="padding:12px 16px;color:#6b7280;">Annual CTC</td>
+            <td style="padding:12px 16px;color:#111827;font-weight:600;font-size:16px;">
+                <span th:text="${currency}">INR</span>
+                <span th:text="${#numbers.formatDecimal(annualCtc, 1, 'COMMA', 0, 'POINT')}">12,00,000</span>
+            </td>
+        </tr>
+    </table>
+
+    <div th:if="${termsHtml != null}" style="margin:24px 0;padding:16px;background:#fafafa;border:1px solid #e5e7eb;border-radius:6px;">
+        <h3 style="margin:0 0 8px;font-size:14px;color:#374151;">Key terms</h3>
+        <div style="font-size:13px;color:#4b5563;" th:utext="${termsHtml}"></div>
+    </div>
+
+    <p style="margin:24px 0 16px;font-size:15px;line-height:1.6;color:#374151;">
+        Please review and respond by
+        <strong th:text="${#temporals.format(expiresAt, 'd MMM yyyy')}">expiry</strong>:
+    </p>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;width:100%;">
+        <tr>
+            <td align="center">
+                <a th:href="${acceptUrl}"
+                   style="display:inline-block;padding:14px 32px;background:#10b981;color:#ffffff;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;margin-right:8px;">
+                    Accept offer
+                </a>
+                <a th:href="${declineUrl}"
+                   style="display:inline-block;padding:14px 32px;background:#ffffff;color:#ef4444;border:1px solid #ef4444;border-radius:6px;text-decoration:none;font-size:15px;font-weight:600;">
+                    Decline
+                </a>
+            </td>
+        </tr>
+    </table>
+
+    <p style="margin:24px 0 0;font-size:14px;color:#6b7280;">
+        Questions? Reply to this email and our HR team will get back to you.
+    </p>
+</div>
+
+</body>
+</html>
