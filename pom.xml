@@ -144,9 +144,15 @@
 			<version>8.14.0</version>
 		</dependency>
 
-		<!-- Redis & Kafka removed — will be added back when Docker infra is ready -->
+		<!-- Kafka — required for consuming TENANT_CREATED (spec §31) and for hcm-common's EventPublisher bean.
+		     Auth-service consumes Billing's TENANT_CREATED to eagerly provision the per-tenant schema.
+		     Kafka listener is opt-out via hcm.kafka.listeners.enabled=false (defaults to true). -->
+		<dependency>
+			<groupId>org.springframework.kafka</groupId>
+			<artifactId>spring-kafka</artifactId>
+		</dependency>
+		<!-- Redis kept commented — reintroduced in a later phase for JWT blacklist + session cache. -->
 		<!-- <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-data-redis</artifactId></dependency> -->
-		<!-- <dependency><groupId>org.springframework.kafka</groupId><artifactId>spring-kafka</artifactId></dependency> -->
 
 		<!-- TOTP (Google Authenticator / Authy) -->
 		<dependency>

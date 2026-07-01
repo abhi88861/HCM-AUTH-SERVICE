@@ -72,7 +72,7 @@ Spring Boot's relaxed binding (`JWT_RSA_PRIVATE_KEY_PEM_FILE` ↔
 |---|---|---|
 | `jwt.rsa.private-key-pem-file` | empty | Path to a PEM-encoded RSA private key. Without it an ephemeral keypair is generated at boot (dev only). |
 | `jwt.rsa.public-key-pem-file`  | empty | Companion public key. |
-| `jwt.access-token-expiry-ms`   | 86400000 | Lower to 900000 (15 min) for the production target. |
+| `jwt.access-token-expiry-ms`   | 900000 | 15 min per spec §7. Refresh via `/api/v1/auth/refresh`. |
 | `jwt.refresh-token-expiry-ms`  | 604800000 | 7 days. |
 | `redis.enabled`                | `false` | Turn on once Redis is reachable — enables distributed rate limiting + JTI revocation. |
 | `kafka.enabled`                | `false` | Publishes `AuditEvent` and `TenantCreatedEvent` to topics when on. |
