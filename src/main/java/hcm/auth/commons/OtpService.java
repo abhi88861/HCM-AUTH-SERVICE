@@ -40,6 +40,7 @@ public class OtpService {
         String otpCode = generateSixDigitOtp();
 
         OtpToken otpToken = OtpToken.builder()
+                .userId(user.getId())
                 .user(user)
                 .codeHash(HashUtil.sha256Hex(otpCode))
                 .purpose(purpose)

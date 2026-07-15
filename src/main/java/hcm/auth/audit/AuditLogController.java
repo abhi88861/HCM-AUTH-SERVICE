@@ -27,7 +27,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/auth/platform/admin/audit-logs")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyAuthority('ROLE_SUPER_ADMIN','ROLE_PRODUCT_MANAGER')")
+@PreAuthorize("hasAuthority('SUPER_ADMIN')")
 public class AuditLogController {
 
     private final AuditLogRepository auditLogRepository;

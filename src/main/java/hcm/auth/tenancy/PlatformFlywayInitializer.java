@@ -15,8 +15,8 @@ import javax.sql.DataSource;
  * <p>Per ADR-0002, boot-time Spring Flyway auto-migration is disabled. Two provisioners
  * replace it:</p>
  * <ul>
- *   <li>This class — runs {@code classpath:db/platform-migration} against {@code hcm}.</li>
- *   <li>{@link AuthTenantProvisioner} — runs {@code classpath:db/tenant-migration}
+ *   <li>This class — runs {@code classpath:db/auth/platform-migration} against {@code hcm}.</li>
+ *   <li>{@link AuthTenantProvisioner} — runs {@code classpath:db/auth/tenant-migration}
  *       against each {@code company_{code}} schema on demand.</li>
  * </ul>
  *
@@ -38,7 +38,7 @@ public class PlatformFlywayInitializer {
 
     private final DataSource dataSource;
 
-    @Value("${auth.platform-migration.location:classpath:db/platform-migration}")
+    @Value("${auth.platform-migration.location:classpath:db/auth/platform-migration}")
     private String migrationLocation;
 
     @Value("${auth.platform-migration.history-table:flyway_schema_history}")
@@ -46,6 +46,9 @@ public class PlatformFlywayInitializer {
 
     @Value("${auth.platform-schema:hcm}")
     private String platformSchema;
+
+    @Value("${auth.platform-migration.repair-on-migrate:true}")
+    private boolean repairOnMigrate;
 
     @PostConstruct
     public void run() {
@@ -61,6 +64,11 @@ public class PlatformFlywayInitializer {
                 .baselineVersion("0")
                 .table(historyTable)
                 .load();
+
+        if (repairOnMigrate) {
+            log.info("PlatformFlywayInitializer: running flyway.repair() to reconcile checksums");
+            flyway.repair();
+        }
 
         flyway.migrate();
         log.info("PlatformFlywayInitializer: schema '{}' is at version {}",

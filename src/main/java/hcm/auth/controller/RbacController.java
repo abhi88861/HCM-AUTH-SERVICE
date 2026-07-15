@@ -52,7 +52,7 @@ public class RbacController {
     // }
     // ─────────────────────────────────────────────────────────
     @GetMapping("/roles")
-    @PreAuthorize("hasAnyAuthority('ROLE_ORG_ADMIN','ROLE_HR_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('TENANT_ADMIN','HR_MANAGER')")
     public ResponseEntity<ApiResponse<TenantRolesResponse>> getRoles(Authentication authentication) {
 
         User user = getCurrentUser(authentication);
@@ -81,7 +81,7 @@ public class RbacController {
     // }
     // ─────────────────────────────────────────────────────────
     @GetMapping("/permissions")
-    @PreAuthorize("hasAuthority('ROLE_ORG_ADMIN')")
+    @PreAuthorize("hasAuthority('TENANT_ADMIN')")
     public ResponseEntity<ApiResponse<PermissionsByModuleResponse>> getPermissions(
             Authentication authentication) {
 
@@ -106,7 +106,7 @@ public class RbacController {
     // }
     // ─────────────────────────────────────────────────────────
     @PostMapping("/roles")
-    @PreAuthorize("hasAuthority('ROLE_ORG_ADMIN')")
+    @PreAuthorize("hasAuthority('TENANT_ADMIN')")
     public ResponseEntity<ApiResponse<RoleDTO>> createCustomRole(
             @Valid @RequestBody CreateCustomRoleRequest request,
             Authentication authentication) {
@@ -127,7 +127,7 @@ public class RbacController {
     // Get details of a single role with all its permissions.
     // ─────────────────────────────────────────────────────────
     @GetMapping("/roles/{roleId}")
-    @PreAuthorize("hasAnyAuthority('ROLE_ORG_ADMIN','ROLE_HR_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('TENANT_ADMIN','HR_MANAGER')")
     public ResponseEntity<ApiResponse<RoleDTO>> getRoleDetails(
             @PathVariable UUID roleId,
             Authentication authentication) {
@@ -152,7 +152,7 @@ public class RbacController {
     // }
     // ─────────────────────────────────────────────────────────
     @PutMapping("/roles/{roleId}")
-    @PreAuthorize("hasAuthority('ROLE_ORG_ADMIN')")
+    @PreAuthorize("hasAuthority('TENANT_ADMIN')")
     public ResponseEntity<ApiResponse<RoleDTO>> updateCustomRole(
             @PathVariable UUID roleId,
             @Valid @RequestBody UpdateCustomRoleRequest request,
@@ -173,7 +173,7 @@ public class RbacController {
     // Request: { "permissionIds": ["uuid1", "uuid2", "uuid3"] }
     // ─────────────────────────────────────────────────────────
     @PutMapping("/roles/{roleId}/permissions")
-    @PreAuthorize("hasAuthority('ROLE_ORG_ADMIN')")
+    @PreAuthorize("hasAuthority('TENANT_ADMIN')")
     public ResponseEntity<ApiResponse<RoleDTO>> updateRolePermissions(
             @PathVariable UUID roleId,
             @Valid @RequestBody UpdateRolePermissionsRequest request,
@@ -193,7 +193,7 @@ public class RbacController {
     // System roles cannot be deleted.
     // ─────────────────────────────────────────────────────────
     @DeleteMapping("/roles/{roleId}")
-    @PreAuthorize("hasAuthority('ROLE_ORG_ADMIN')")
+    @PreAuthorize("hasAuthority('TENANT_ADMIN')")
     public ResponseEntity<ApiResponse<Void>> deleteCustomRole(
             @PathVariable UUID roleId,
             Authentication authentication) {

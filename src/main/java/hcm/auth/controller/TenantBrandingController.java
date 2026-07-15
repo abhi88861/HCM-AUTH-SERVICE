@@ -42,7 +42,7 @@ public class TenantBrandingController {
      * Upload (or replace) the tenant logo. ORG_ADMIN only.
      */
     @PostMapping(value = "/logo", consumes = "multipart/form-data")
-    @PreAuthorize("hasAuthority('ROLE_ORG_ADMIN')")
+    @PreAuthorize("hasAuthority('TENANT_ADMIN')")
     public ResponseEntity<ApiResponse<Map<String, String>>> uploadLogo(
             @RequestParam("file") MultipartFile file,
             Authentication authentication) {
@@ -56,7 +56,7 @@ public class TenantBrandingController {
      * Update colour + support email branding. ORG_ADMIN only.
      */
     @PutMapping
-    @PreAuthorize("hasAuthority('ROLE_ORG_ADMIN')")
+    @PreAuthorize("hasAuthority('TENANT_ADMIN')")
     public ResponseEntity<ApiResponse<TenantBrandingResponse>> updateBranding(
             @RequestBody UpdateBrandingRequest request,
             Authentication authentication) {

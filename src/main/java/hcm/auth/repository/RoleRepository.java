@@ -27,6 +27,13 @@ public interface RoleRepository extends JpaRepository<Role, UUID> {
     // Find system role by name (tenantFk is null for system roles)
     Optional<Role> findByName(String name);
 
+    /** Find role by its machine-readable code (spec §7). Preferred over
+     *  {@link #findByName(String)} which returns the human-readable label. */
+    Optional<Role> findByCode(String code);
+
+    /** Find role by code within a specific tenant (or system-role if tenantFk is null). */
+    Optional<Role> findByCodeAndTenantFk(String code, UUID tenantFk);
+
     /**
      * Get ALL roles available to a tenant — system roles (is_system=true,
      * tenantFk=null) and this tenant's custom roles. Excludes soft-deleted.

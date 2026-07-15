@@ -16,15 +16,18 @@ public interface PermissionRepository extends JpaRepository<Permission, UUID> {
 
     Optional<Permission> findByName(String name);
 
+    /** Lookup by canonical (module_code, action_code) pair — spec §7. */
+    Optional<Permission> findByModuleCodeAndActionCode(String moduleCode, String actionCode);
+
     // Get all permissions grouped by module — for permission picker UI
-    List<Permission> findByModuleOrderByNameAsc(String module);
+    List<Permission> findByModuleCodeOrderByNameAsc(String moduleCode);
 
     // Get all permissions available for a given plan
-    @Query("SELECT p FROM Permission p WHERE p.requiredPlan IN :plans ORDER BY p.module, p.name")
+    @Query("SELECT p FROM Permission p WHERE p.requiredPlan IN :plans ORDER BY p.moduleCode, p.name")
     List<Permission> findByPlans(@Param("plans") List<String> plans);
 
     // Get all permissions for a specific module
-    List<Permission> findByModuleIn(List<String> modules);
+    List<Permission> findByModuleCodeIn(List<String> moduleCodes);
 
-    List<Permission> findAllByOrderByModuleAscNameAsc();
+    List<Permission> findAllByOrderByModuleCodeAscNameAsc();
 }

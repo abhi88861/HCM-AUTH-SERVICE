@@ -32,7 +32,7 @@ public class CreateTenantUserRequest {
     @NotBlank @Size(min = 8, max = 100)
     private String temporaryPassword;
 
-    /** Auth-service role names — defaults to ["ROLE_EMPLOYEE"] if empty. */
+    /** Auth-service role names — defaults to ["EMPLOYEE"] if empty. */
     private List<String> roleNames;
 
     private boolean sendInviteEmail = true;

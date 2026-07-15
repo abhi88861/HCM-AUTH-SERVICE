@@ -1,19 +1,20 @@
 package hcm.auth.ratelimit;
 
-import io.github.bucket4j.Bandwidth;
-import io.github.bucket4j.Refill;
-
 import java.time.Duration;
 
 /**
- * Centralised buckets. Numbers come from the production spec:
+ * Centralised rate-limit policies. Numbers come from the production spec:
  *
+ * <pre>
  *   LOGIN              5 / 15 min per (IP + email)
  *   SIGNUP             3 / hour   per IP
  *   FORGOT_PASSWORD    3 / hour   per email
- *   API_GENERAL       100 / min   per user
+ *   API_GENERAL      100 / min    per user
+ * </pre>
  *
- * Each route's filter picks the right policy + key resolver.
+ * <p>The filter picks the right policy + key resolver per route. Semantics
+ * are fixed-window (Redis {@code INCR + EXPIRE}), which is adequate for
+ * pre-authentication defenses and is trivially multi-pod safe.</p>
  */
 public enum RateLimitPolicy {
 
@@ -22,9 +23,11 @@ public enum RateLimitPolicy {
     FORGOT_PASSWORD( 3, Duration.ofHours(1)),
     API_GENERAL    (100, Duration.ofMinutes(1));
 
-    public final Bandwidth bandwidth;
+    public final int capacity;
+    public final Duration period;
 
     RateLimitPolicy(int capacity, Duration period) {
-        this.bandwidth = Bandwidth.classic(capacity, Refill.intervally(capacity, period));
+        this.capacity = capacity;
+        this.period   = period;
     }
 }

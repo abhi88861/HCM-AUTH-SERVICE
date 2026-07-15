@@ -79,7 +79,7 @@ public class PlatformAuthController {
     }
 
     @GetMapping("/me")
-    @PreAuthorize("hasAnyAuthority('ROLE_SUPER_ADMIN','ROLE_PRODUCT_MANAGER')")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<AuthResponse.UserInfo>> me(
             Authentication authentication) {
 

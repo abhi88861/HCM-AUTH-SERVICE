@@ -3,7 +3,7 @@ package hcm.auth.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import hcm.common.event.KafkaEvent;
+import hcm.auth.event.KafkaEvent;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -28,9 +28,9 @@ import java.util.Map;
 /**
  * Kafka producer + consumer configuration for the auth service.
  *
- * <p>Producer typed as {@code KafkaTemplate<String, KafkaEvent<?>>} to satisfy
- * the {@code EventPublisher} bean auto-configured by hcm-common. Consumer
- * reads a generic {@code Object} envelope so additive payload changes never
+ * <p>Producer is typed as {@code KafkaTemplate<String, KafkaEvent<?>>} so events
+ * always use the canonical envelope defined in {@link KafkaEvent}. Consumer
+ * reads a generic {@code Object} payload so additive payload changes never
  * break listeners.</p>
  *
  * <p>Only active when spring-kafka is on the classpath — safe to keep in the

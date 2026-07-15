@@ -31,6 +31,7 @@ public class LoginAttemptService {
 
         try {
             repository.save(LoginAttempt.builder()
+                    .userId(user != null ? user.getId() : null)
                     .user(user)
                     .email(email != null ? email : "—")
                     .side(side)

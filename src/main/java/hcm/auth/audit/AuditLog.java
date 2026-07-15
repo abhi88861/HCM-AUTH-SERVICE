@@ -3,7 +3,7 @@ package hcm.auth.audit;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import hcm.auth.entity.Tenant;
 import hcm.auth.entity.User;
-import hcm.common.entity.BaseEntity;
+import hcm.auth.commons.entity.BaseEntity;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -64,6 +64,6 @@ public class AuditLog extends BaseEntity {
     @Column(name = "metadata_json", columnDefinition = "TEXT")
     private String metadataJson;
 
-    /** Legacy accessor — delegates to {@link hcm.common.entity.BaseEntity#getId()}. */
+    /** Legacy accessor — delegates to {@link hcm.auth.commons.entity.BaseEntity#getId()}. */
     public java.util.UUID getUuid() { return getId(); }
 }

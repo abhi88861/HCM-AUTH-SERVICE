@@ -26,6 +26,7 @@ public class RbacResponseDTOs {
     public static class RoleDTO {
         private UUID             id;
         private String           name;
+        private String           code;
         private String           description;
         private boolean          system;       // true = system role, false = custom
         private boolean          custom;       // convenience inverse of system

@@ -2,7 +2,7 @@ package hcm.auth.notification;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import hcm.auth.entity.Tenant;
-import hcm.common.entity.BaseEntity;
+import hcm.auth.commons.entity.BaseEntity;
 import jakarta.persistence.*;
 import lombok.*;
 

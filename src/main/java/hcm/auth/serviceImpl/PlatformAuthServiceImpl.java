@@ -29,8 +29,13 @@ import java.util.UUID;
 @Slf4j
 public class PlatformAuthServiceImpl implements PlatformAuthService {
 
-    private static final int    MAX_FAILED_LOGINS = 5;
-    private static final int    LOCK_MINUTES      = 15;
+    // Spec §2: 5 attempts / 15 min lockout are defaults; ops can override.
+    @Value("${hcm.auth.max-failed-logins:5}")
+    private int maxFailedLogins;
+
+    @Value("${hcm.auth.lock-minutes:15}")
+    private int lockMinutes;
+
     private static final String GENERIC_AUTH_ERR  = "Invalid email or password";
 
     private final UserRepository       userRepository;
@@ -58,9 +63,17 @@ public class PlatformAuthServiceImpl implements PlatformAuthService {
             throw new DuplicateResourceException("Email already registered");
         }
 
-        Role superAdminRole = roleRepository.findByName("ROLE_SUPER_ADMIN")
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Role ROLE_SUPER_ADMIN not found. Run DB migrations first."));
+        // Per SRS §6, no default records are seeded in Flyway. If the
+        // SUPER_ADMIN role hasn't been created yet by an earlier bootstrap
+        // attempt, create it here. It's a platform-level role (tenantFk = null).
+        Role superAdminRole = roleRepository.findByCode("SUPER_ADMIN")
+                .orElseGet(() -> roleRepository.save(Role.builder()
+                        .code("SUPER_ADMIN")
+                        .name("Super Admin")
+                        .description("Platform owner — full access to every tenant and platform-level API")
+                        .system(true)
+                        .tenantFk(null)
+                        .build()));
 
         User superAdmin = User.builder()
                 .email(request.getEmail())
@@ -76,7 +89,9 @@ public class PlatformAuthServiceImpl implements PlatformAuthService {
         superAdmin.getRoles().add(superAdminRole);
         userRepository.save(superAdmin);
 
-        log.info("Super Admin created: {}", request.getEmail());
+        log.info("Super Admin created: {} (SUPER_ADMIN role: {})",
+                request.getEmail(),
+                superAdminRole.getId());
     }
 
     @Override
@@ -199,8 +214,8 @@ public class PlatformAuthServiceImpl implements PlatformAuthService {
     private void handleFailedLogin(User user) {
         int attempts = user.getFailedLoginAttempts() + 1;
         user.setFailedLoginAttempts(attempts);
-        if (attempts >= MAX_FAILED_LOGINS) {
-            user.setLockedUntil(LocalDateTime.now().plusMinutes(LOCK_MINUTES));
+        if (attempts >= maxFailedLogins) {
+            user.setLockedUntil(LocalDateTime.now().plusMinutes(lockMinutes));
             log.warn("Account temporarily locked: {} ({} failed attempts)",
                     user.getEmail(), attempts);
         }

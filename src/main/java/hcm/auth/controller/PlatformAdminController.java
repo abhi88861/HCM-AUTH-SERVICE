@@ -21,7 +21,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/auth/platform/admin/tenants")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyAuthority('ROLE_SUPER_ADMIN','ROLE_PRODUCT_MANAGER')")
+@PreAuthorize("hasAuthority('SUPER_ADMIN')")
 public class PlatformAdminController {
 
     private final PlatformAdminService platformAdminService;
@@ -49,7 +49,7 @@ public class PlatformAdminController {
 
     /** Only SUPER_ADMIN can change a tenant's status (suspend, reactivate, cancel). */
     @PutMapping("/{id}/status")
-    @PreAuthorize("hasAuthority('ROLE_SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<TenantSummaryResponse>> setStatus(
             @PathVariable UUID id,
             @RequestBody StatusChangeRequest request,

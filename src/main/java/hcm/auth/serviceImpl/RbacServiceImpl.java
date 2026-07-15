@@ -1,11 +1,10 @@
 package hcm.auth.serviceImpl;
 
-import hcm.auth.config.PlanRoleConfig;
+import hcm.auth.config.RbacPlanLimits;
 import hcm.auth.dto.request.RbacDTOs.*;
 import hcm.auth.dto.response.RbacResponseDTOs.*;
 import hcm.auth.entity.Permission;
 import hcm.auth.entity.Role;
-import hcm.auth.entity.Tenant.SubscriptionPlan;
 import hcm.auth.exception.*;
 import hcm.auth.repository.PermissionRepository;
 import hcm.auth.repository.RoleRepository;
@@ -27,14 +26,7 @@ public class RbacServiceImpl implements RbacService {
     private final RoleRepository       roleRepository;
     private final PermissionRepository permissionRepository;
     private final UserRepository       userRepository;
-
-    // How many custom roles each plan allows
-    private static final Map<String, Integer> CUSTOM_ROLE_LIMITS = Map.of(
-        "TRIAL",        0,
-        "BASIC",        0,
-        "PROFESSIONAL", 5,
-        "ENTERPRISE",   Integer.MAX_VALUE
-    );
+    private final RbacPlanLimits       planLimits;
 
     // ─────────────────────────────────────────────────────────
     // GET ALL ROLES FOR TENANT
@@ -42,22 +34,22 @@ public class RbacServiceImpl implements RbacService {
     @Override
     public TenantRolesResponse getRolesForTenant(UUID tenantId, String plan) {
 
-        // Get system roles allowed by this plan
-        List<String> allowedSystemRoleNames = PlanRoleConfig.getRolesForPlan(
-                SubscriptionPlan.valueOf(plan));
-
-        List<Role> systemRoles = roleRepository.findSystemRolesByNames(allowedSystemRoleNames);
+        // Spec §7: all system role templates are visible to every tenant.
+        // Whether a tenant user with a given role can actually exercise a
+        // permission is enforced at the permission-check layer, gated by the
+        // tenant's plan_features (billing owns that catalog).
+        List<Role> systemRoles = roleRepository.findBySystemTrue();
 
         // Get this tenant's custom roles
         List<Role> customRoles = roleRepository.findByTenantIdAndSystemFalse(tenantId);
 
-        int customRoleLimit = CUSTOM_ROLE_LIMITS.getOrDefault(plan, 0);
+        int customRoleLimit = planLimits.getLimitFor(plan);
 
         return TenantRolesResponse.builder()
                 .systemRoles(systemRoles.stream().map(this::toRoleDTO).collect(Collectors.toList()))
                 .customRoles(customRoles.stream().map(this::toRoleDTO).collect(Collectors.toList()))
                 .plan(plan)
-                .customRolesAllowed(customRoleLimit == Integer.MAX_VALUE ? -1 : customRoleLimit)
+                .customRolesAllowed(planLimits.isUnlimited(customRoleLimit) ? -1 : customRoleLimit)
                 .customRolesUsed(customRoles.size())
                 .build();
     }
@@ -76,8 +68,8 @@ public class RbacServiceImpl implements RbacService {
         // Group by module
         Map<String, List<PermissionDTO>> grouped = permissions.stream()
                 .collect(Collectors.groupingBy(
-                        Permission::getModule,
-                        TreeMap::new,  // sorted alphabetically by module
+                        Permission::getModuleCode,
+                        TreeMap::new,
                         Collectors.mapping(this::toPermissionDTO, Collectors.toList())
                 ));
 
@@ -96,7 +88,7 @@ public class RbacServiceImpl implements RbacService {
     public RoleDTO createCustomRole(UUID tenantId, String plan, CreateCustomRoleRequest request) {
 
         // Guard 1 — plan must allow custom roles
-        int limit = CUSTOM_ROLE_LIMITS.getOrDefault(plan, 0);
+        int limit = planLimits.getLimitFor(plan);
         if (limit == 0) {
             throw new BadRequestException(
                     "Custom roles are not available on " + plan + " plan. Upgrade to PROFESSIONAL or ENTERPRISE.");
@@ -104,7 +96,7 @@ public class RbacServiceImpl implements RbacService {
 
         // Guard 2 — check custom role limit
         List<Role> existing = roleRepository.findByTenantIdAndSystemFalse(tenantId);
-        if (limit != Integer.MAX_VALUE && existing.size() >= limit) {
+        if (!planLimits.isUnlimited(limit) && existing.size() >= limit) {
             throw new BadRequestException(
                     "Custom role limit reached for " + plan + " plan (" + limit + " roles). Upgrade to ENTERPRISE for unlimited.");
         }
@@ -118,9 +110,13 @@ public class RbacServiceImpl implements RbacService {
         // Resolve permissions from UUIDs
         Set<Permission> permissions = resolvePermissions(request.getPermissionIds(), plan);
 
-        // Create custom role
+        // Create custom role.
+        // NOT NULL DB constraint on roles.code — auto-derive from name so tenant
+        // admins never have to think about the machine identifier. Unique per
+        // tenant via uq_roles_tenant_fk_code.
         Role role = Role.builder()
                 .name(request.getName())
+                .code(deriveCustomRoleCode(request.getName(), tenantId))
                 .description(request.getDescription())
                 .system(false)
                 .tenantFk(tenantId)
@@ -128,7 +124,8 @@ public class RbacServiceImpl implements RbacService {
                 .build();
 
         role = roleRepository.save(role);
-        log.info("Custom role created: '{}' for tenantId: {}", role.getName(), tenantId);
+        log.info("Custom role created: '{}' (code={}) for tenantId: {}",
+                role.getName(), role.getCode(), tenantId);
 
         return toRoleDTO(role);
     }
@@ -276,6 +273,29 @@ public class RbacServiceImpl implements RbacService {
         return allPlans.subList(0, idx + 1);
     }
 
+    /**
+     * Derive a stable, uppercase, underscore-separated identifier from a role
+     * name. If the base slug collides with any existing tenant role code we
+     * append a numeric suffix. Ensures the NOT NULL uq_roles_tenant_fk_code
+     * constraint is always satisfied.
+     */
+    private String deriveCustomRoleCode(String name, UUID tenantId) {
+        String base = name == null ? "ROLE" : name.trim().toUpperCase()
+                .replaceAll("[^A-Z0-9]+", "_")
+                .replaceAll("^_+|_+$", "");
+        if (base.isEmpty()) base = "ROLE";
+        if (base.length() > 90) base = base.substring(0, 90);
+
+        String candidate = base;
+        int suffix = 1;
+        while (roleRepository.findByCodeAndTenantFk(candidate, tenantId).isPresent()
+                || roleRepository.findByCode(candidate).filter(Role::isSystem).isPresent()) {
+            suffix++;
+            candidate = base + "_" + suffix;
+        }
+        return candidate;
+    }
+
     private RoleDTO toRoleDTO(Role role) {
         List<PermissionDTO> permDTOs = role.getPermissions().stream()
                 .map(this::toPermissionDTO)
@@ -286,6 +306,7 @@ public class RbacServiceImpl implements RbacService {
         return RoleDTO.builder()
                 .id(role.getUuid())
                 .name(role.getName())
+                .code(role.getCode())
                 .description(role.getDescription())
                 .system(role.isSystem())
                 .custom(!role.isSystem())
@@ -298,8 +319,8 @@ public class RbacServiceImpl implements RbacService {
         return PermissionDTO.builder()
                 .id(perm.getUuid())
                 .name(perm.getName())
-                .module(perm.getModule())
-                .action(perm.getAction())
+                .module(perm.getModuleCode())
+                .action(perm.getActionCode())
                 .displayName(perm.getDisplayName())
                 .description(perm.getDescription())
                 .requiredPlan(perm.getRequiredPlan())

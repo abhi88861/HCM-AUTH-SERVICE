@@ -1,7 +1,7 @@
 package hcm.auth.entity;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import hcm.common.entity.BaseEntity;
+import hcm.auth.commons.entity.BaseEntity;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -15,25 +15,43 @@ import java.util.UUID;
  *
  * <p>Examples:</p>
  * <ul>
- *   <li>System: ROLE_HR_ADMIN, ROLE_EMPLOYEE, ROLE_MANAGER</li>
+ *   <li>System: HR_MANAGER, EMPLOYEE, MANAGER</li>
  *   <li>Custom: "Senior Payroll Analyst" (Acme Corp only)</li>
  * </ul>
  */
 @Entity
-@Table(name = "roles", indexes = {
-    @Index(name = "idx_roles_tenant_fk", columnList = "tenant_fk"),
-    @Index(name = "idx_roles_is_system", columnList = "is_system")
-})
+@Table(name = "roles",
+    uniqueConstraints = @UniqueConstraint(
+        name = "uq_roles_tenant_fk_code",
+        columnNames = {"tenant_fk", "code"}
+    ),
+    indexes = {
+        @Index(name = "idx_roles_tenant_fk", columnList = "tenant_fk"),
+        @Index(name = "idx_roles_is_system", columnList = "is_system")
+    })
 @Getter @Setter
 @NoArgsConstructor @AllArgsConstructor
 @Builder
 public class Role extends BaseEntity {
 
-    /** e.g. "ROLE_HR_ADMIN" for system, "Senior Payroll Analyst" for custom. */
-    @Column(nullable = false, length = 100)
+    /**
+     * Human-readable label — spec §7 examples: "Human Resources Manager",
+     * "Senior Payroll Analyst". Editable in the tenant UI.
+     */
+    @Column(nullable = false, length = 200)
     private String name;
 
-    @Column(length = 200)
+    /**
+     * Machine identifier — spec §7 examples: {@code TENANT_ADMIN},
+     * {@code HR_MANAGER}, {@code EMPLOYEE}. Uppercase, no spaces, used by
+     * JWT authority strings and {@code @PreAuthorize} checks. Unique within
+     * a tenant (or globally for {@code isSystem} rows where
+     * {@link #tenantFk} is null).
+     */
+    @Column(nullable = false, length = 100)
+    private String code;
+
+    @Column(length = 500)
     private String description;
 
     /**
@@ -73,6 +91,6 @@ public class Role extends BaseEntity {
         return !system && tenantFk != null;
     }
 
-    /** Legacy accessor — delegates to {@link hcm.common.entity.BaseEntity#getId()}. */
+    /** Legacy accessor — delegates to {@link hcm.auth.commons.entity.BaseEntity#getId()}. */
     public java.util.UUID getUuid() { return getId(); }
 }

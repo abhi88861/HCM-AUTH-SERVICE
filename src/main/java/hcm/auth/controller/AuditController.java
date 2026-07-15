@@ -33,7 +33,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/auth/audit")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyAuthority('ROLE_ORG_ADMIN','ROLE_HR_MANAGER','ROLE_SUPER_ADMIN')")
+@PreAuthorize("hasAnyAuthority('TENANT_ADMIN','HR_MANAGER','SUPER_ADMIN')")
 public class AuditController {
 
     private final AuditLogRepository     auditLogRepository;

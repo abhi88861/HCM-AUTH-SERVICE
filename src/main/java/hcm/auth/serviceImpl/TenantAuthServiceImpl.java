@@ -1,267 +1,254 @@
 package hcm.auth.serviceImpl;
 
-import hcm.auth.audit.AuditAction;
-import hcm.auth.audit.AuditService;
 import hcm.auth.audit.LoginAttempt;
 import hcm.auth.audit.LoginAttemptService;
-import hcm.auth.billing.SubscriptionHistory;
-import hcm.auth.billing.SubscriptionHistoryRepository;
-import hcm.auth.billing.RazorpayService;
 import hcm.auth.commons.OtpService;
-import hcm.auth.commons.TenantSchemaService;
 import hcm.auth.commons.TokenService;
-import hcm.auth.config.PlanRoleConfig;
-import hcm.auth.notification.EmailRequest;
-import hcm.auth.notification.EmailTemplate;
-import hcm.auth.notification.NotificationService;
 import hcm.auth.dto.request.*;
 import hcm.auth.dto.response.AuthResponse;
 import hcm.auth.dto.response.TenantRegistrationResponse;
-import hcm.auth.entity.*;
-import hcm.auth.entity.Tenant.SubscriptionPlan;
-import hcm.auth.entity.User.UserSide;
-import hcm.auth.entity.User.UserStatus;
+import hcm.auth.entity.OtpToken;
+import hcm.auth.entity.Permission;
+import hcm.auth.entity.Role;
+import hcm.auth.entity.Tenant;
+import hcm.auth.entity.User;
+import hcm.auth.event.TenantCreatedEvent;
 import hcm.auth.exception.*;
-import hcm.auth.repository.*;
+import hcm.auth.repository.PermissionRepository;
+import hcm.auth.repository.RoleRepository;
+import hcm.auth.repository.TenantRepository;
+import hcm.auth.repository.UserRepository;
+import hcm.auth.security.mfa.TotpService;
 import hcm.auth.service.TenantAuthService;
+import hcm.auth.tenancy.AuthTenantProvisioner;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
+/**
+ * Tenant-side authentication service — SRS §14 (auth) + §10 (tenant registration).
+ *
+ * <p><b>Registration:</b> new tenants normally arrive via billing-service — its
+ * {@code POST /api/v1/billing/tenants/register} creates the Razorpay customer,
+ * captures payment, and publishes {@code TENANT_CREATED}. Auth-service's
+ * {@link hcm.auth.event.AuthKafkaConsumers} then invokes
+ * {@link #completeTenantRegistrationFromEvent} to provision the auth schema and
+ * create the tenant-admin user.</p>
+ *
+ * <p>{@link #registerTenant} is retained for the super-admin portal path where
+ * payment happens out-of-band (wire transfer / manual). It no longer touches
+ * Razorpay — that concern lives entirely in billing-service (SRS §26).</p>
+ *
+ * <p><b>Login / MFA / logout:</b> mirrors {@link PlatformAuthServiceImpl} but
+ * scoped to {@link User.UserSide#TENANT} users (see
+ * {@link UserRepository#findTenantUserByEmail}). Common lock-out, MFA, and
+ * refresh-token behaviours are identical to the platform side.</p>
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class TenantAuthServiceImpl implements TenantAuthService {
 
-    private static final int    MAX_FAILED_LOGINS = 5;
-    private static final int    LOCK_MINUTES      = 15;
+    // Spec §2: N and lockout duration come from tenant Company Settings.
+    // These @Value fallbacks apply when Company Settings hasn't been configured
+    // yet (defaults per spec §2: 5 attempts, 15-minute lockout).
+    @Value("${hcm.auth.max-failed-logins:5}")
+    private int maxFailedLogins;
+
+    @Value("${hcm.auth.lock-minutes:15}")
+    private int lockMinutes;
+
     private static final String GENERIC_AUTH_ERR  = "Invalid email or password";
 
-    private final UserRepository         userRepository;
-    private final TenantRepository       tenantRepository;
-    private final RoleRepository         roleRepository;
-    private final RefreshTokenRepository refreshTokenRepository;
-    private final OtpService             otpService;
-    private final TokenService           tokenService;
-    private final TenantSchemaService    tenantSchemaService;
-    private final PasswordEncoder        passwordEncoder;
-    private final RazorpayService        razorpayService;
-    private final NotificationService    notificationService;
-    private final LoginAttemptService    loginAttemptService;
-    private final AuditService           auditService;
-    private final SubscriptionHistoryRepository subscriptionHistoryRepository;
-    private final hcm.auth.security.mfa.TotpService totpService;
-    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
+    private final TenantRepository          tenantRepository;
+    private final UserRepository            userRepository;
+    private final RoleRepository            roleRepository;
+    private final PermissionRepository      permissionRepository;
+    private final PasswordEncoder           passwordEncoder;
+    private final AuthTenantProvisioner     tenantProvisioner;
+    private final ApplicationEventPublisher eventPublisher;
+    private final OtpService                otpService;
+    private final TokenService              tokenService;
+    private final LoginAttemptService       loginAttemptService;
+    private final TotpService               totpService;
+    private final hcm.auth.security.TokenVersionStore tokenVersionStore;
 
-    @Value("${platform.base-domain:hcmplatform.com}")
-    private String platformBaseDomain;
+    @Value("${platform.trial-days:45}")
+    private int defaultTrialDays;
 
-    @Value("${razorpay.trial-days:30}")
-    private int trialDays;
+    // ═══════════════════════════════════════════════════════════════════════
+    // Registration
+    // ═══════════════════════════════════════════════════════════════════════
 
-    @Value("${trial.max-employees:15}")
-    private int trialMaxEmployees;
-
-    // ─────────────────────────────────────────────────────────
-    // REGISTER TENANT + ORG ADMIN  (atomic with schema rollback)
-    // ─────────────────────────────────────────────────────────
+    /**
+     * Admin-triggered tenant creation (super-admin portal path). For the normal
+     * customer signup path, see billing-service + {@link #completeTenantRegistrationFromEvent}.
+     */
     @Override
     @Transactional
     public TenantRegistrationResponse registerTenant(TenantRegisterRequest request) {
+        validate(request);
 
+        String slug = normalizeSlug(request.getSubdomain());
+        if (tenantRepository.existsBySlug(slug)) {
+            throw new DuplicateResourceException("Tenant slug already taken: " + slug);
+        }
         if (userRepository.existsByEmail(request.getAdminEmail())) {
-            throw new DuplicateResourceException(
-                    "Email already registered: " + request.getAdminEmail());
+            throw new DuplicateResourceException("Admin email already in use: " + request.getAdminEmail());
         }
 
-        String subdomain = normalizeSubdomain(request.getSubdomain());
-        if (tenantRepository.existsBySubdomainIgnoreCase(subdomain)) {
-            throw new DuplicateResourceException(
-                    "Subdomain already taken: " + subdomain);
-        }
-
-        String slug       = generateSlug(request.getOrgName());
-        String schemaName = generateSchemaName(slug);
-
-        // Trial signups always start on the TRIAL plan; paid plan is chosen later.
-        SubscriptionPlan plan = SubscriptionPlan.TRIAL;
-
-        // Pre-create skeleton tenant so we can register with Razorpay using its UUID.
+        // 1. Persist tenant identity — no Razorpay fields (SRS §26 clean split).
+        String planCode = request.getPlan() != null ? request.getPlan().name() : Tenant.SubscriptionPlan.TRIAL.name();
         Tenant tenant = Tenant.builder()
-                .name(request.getOrgName())
                 .slug(slug)
-                .subdomain(subdomain)
-                .schemaName(schemaName)
+                .subdomain(slug)
+                .name(request.getOrgName())
                 .email(request.getAdminEmail())
-                .phone(request.getAdminPhone())
-                .industry(request.getIndustry())
-                .country(request.getCountry()  != null ? request.getCountry()  : "IN")
-                .timezone(request.getTimezone() != null ? request.getTimezone() : "Asia/Kolkata")
+                .schemaName("company_" + slug)
+                .plan(Tenant.SubscriptionPlan.valueOf(planCode))
                 .tenantStatus(Tenant.TenantStatus.TRIAL)
-                .plan(plan)
-                .maxEmployees(PlanRoleConfig.getMaxEmployeesForPlan(plan))
-                .trialEndsAt(LocalDateTime.now().plusDays(trialDays))
-                .employeeCount(0)
+                .country(request.getCountry())
+                .timezone(request.getTimezone())
+                .industry(request.getIndustry())
+                .trialEndsAt(LocalDateTime.now().plusDays(defaultTrialDays))
                 .build();
-
         tenant = tenantRepository.save(tenant);
 
-        // Razorpay: customer record + validate payment method captured by the frontend.
-        // OTT model: no payment method = no trial.
-        String adminFullName = request.getAdminFirstName() + " " + request.getAdminLastName();
-        String customerId    = razorpayService.createCustomer(tenant, request.getAdminEmail(), adminFullName);
-        razorpayService.validatePaymentMethod(customerId, request.getRazorpayPaymentMethodId());
-        tenant.setRazorpayCustomerId(customerId);
-        tenant.setPaymentMethodId(request.getRazorpayPaymentMethodId());
-        tenant.setPaymentMethodStatus(Tenant.PaymentMethodStatus.ACTIVE);
+        // 2. Provision the auth schema (idempotent).
+        tenantProvisioner.ensureProvisioned(tenant.getSchemaName());
 
-        // Create dedicated Postgres schema. DDL auto-commits in Postgres,
-        // so register a rollback hook that drops the schema if the surrounding
-        // JPA transaction fails before commit.
-        tenantSchemaService.createTenantSchema(schemaName);
-        registerSchemaDropOnRollback(schemaName);
+        // 3. Create the tenant-admin user with the caller-supplied password.
+        User admin = createTenantAdminUser(tenant, request);
 
-        Role orgAdminRole = roleRepository.findByName("ROLE_ORG_ADMIN")
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "ROLE_ORG_ADMIN not found. Run DB migrations first."));
-
-        User orgAdmin = User.builder()
-                .tenantFk(tenant.getId())
-                .email(request.getAdminEmail())
-                .passwordHash(passwordEncoder.encode(request.getAdminPassword()))
-                .firstName(request.getAdminFirstName())
-                .lastName(request.getAdminLastName())
-                .phone(request.getAdminPhone())
-                .side(UserSide.TENANT)
-                .userStatus(UserStatus.ACTIVE)
-                .emailVerified(false)
-                .passwordChangedAt(LocalDateTime.now())
-                .build();
-        orgAdmin.getRoles().add(orgAdminRole);
-        userRepository.save(orgAdmin);
-
-        // Send welcome + email-verification OTP only after commit so a mail outage
-        // does not orphan tenant data or trigger the schema drop. Also publish
-        // TenantCreated for downstream services (Employee, Attendance, Payroll).
-        final User adminRef = orgAdmin;
-        final Tenant tenantRef = tenant;
-        final String adminFirstNameRef = request.getAdminFirstName();
-        final String brandedUrlRef = "https://" + subdomain + "." + platformBaseDomain;
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                otpService.generateAndSendOtp(adminRef, OtpToken.OtpPurpose.EMAIL_VERIFICATION);
-
-                notificationService.enqueue(EmailRequest.builder()
-                        .template(EmailTemplate.WELCOME_TENANT)
-                        .to(adminRef.getEmail())
-                        .tenant(tenantRef)
-                        .variables(java.util.Map.of(
-                                "adminFirstName",    adminFirstNameRef,
-                                "orgName",           tenantRef.getName(),
-                                "trialDays",         trialDays,
-                                "trialMaxEmployees", trialMaxEmployees,
-                                "trialEndsAt",       tenantRef.getTrialEndsAt()
-                        ))
-                        .build());
-
-                // Sibling services listen on this — Spring event in-process today,
-                // Kafka topic when kafka.enabled=true.
-                eventPublisher.publishEvent(new hcm.auth.event.TenantCreatedEvent(
-                        tenantRef, adminRef.getEmail(), brandedUrlRef));
-            }
-        });
-
-        // Subscription history: trial start.
-        subscriptionHistoryRepository.save(SubscriptionHistory.builder()
+        // 4. Fire the local Spring event — KafkaTenantEventPublisher forwards to
+        //    the tenant.lifecycle.v1 topic so sibling services provision schemas.
+        eventPublisher.publishEvent(TenantCreatedEvent.builder()
                 .tenant(tenant)
-                .eventType(SubscriptionHistory.EventType.TRIAL_STARTED)
-                .toPlan(plan.name())
-                .toStatus(Tenant.TenantStatus.TRIAL.name())
-                .notes(trialDays + "-day trial")
+                .adminEmail(admin.getEmail())
+                .adminUserId(admin.getId())
                 .build());
 
-        // Audit: tenant registered.
-        auditService.log(AuditAction.TENANT_REGISTERED, orgAdmin,
-                "TENANT", tenant.getUuid().toString(),
-                java.util.Map.of(
-                        "slug", slug, "subdomain", subdomain, "plan", plan.name()));
+        log.info("Tenant registered (admin-triggered path): slug={}, plan={}, admin={}",
+                slug, tenant.getPlan(), admin.getEmail());
 
-        log.info("Tenant registered: {} | slug: {} | schema: {} | admin: {}",
-                tenant.getName(), slug, schemaName, request.getAdminEmail());
-
-        List<String> roleNames = PlanRoleConfig.getRolesForPlan(plan);
         return TenantRegistrationResponse.builder()
-                .tenantId(tenant.getUuid().toString())
+                .tenantId(tenant.getId())
                 .orgName(tenant.getName())
                 .slug(slug)
-                .subdomain(subdomain)
-                .brandedUrl("https://" + subdomain + "." + platformBaseDomain)
-                .schemaName(schemaName)
-                .adminEmail(request.getAdminEmail())
-                .plan(plan.name())
-                .maxEmployees(PlanRoleConfig.getMaxEmployeesForPlan(plan))
-                .rolesAssigned(roleNames)
+                .subdomain(tenant.getSubdomain())
+                .brandedUrl("https://" + tenant.getSubdomain() + ".hcmplatform.com")
+                .schemaName(tenant.getSchemaName())
+                .adminUserId(admin.getId())
+                .adminEmail(admin.getEmail())
+                .plan(tenant.getPlan().name())
+                .tenantStatus(tenant.getTenantStatus().name())
+                .maxEmployees(tenant.getMaxEmployees() == null ? 0 : tenant.getMaxEmployees())
+                .rolesAssigned(List.of("TENANT_ADMIN"))
                 .trialEndsAt(tenant.getTrialEndsAt())
-                .razorpayCustomerId(tenant.getRazorpayCustomerId())
-                .message("Welcome! Your " + trialDays + "-day free trial has started. "
-                        + "Up to 15 employees during trial. "
-                        + "A verification email has been sent to " + request.getAdminEmail() + ". "
-                        + "Your branded login URL: https://" + subdomain + "." + platformBaseDomain)
+                .message("Tenant created successfully. Please check " + admin.getEmail() + " for login instructions.")
                 .build();
     }
 
-    private String normalizeSubdomain(String raw) {
-        if (raw == null) return null;
-        String s = raw.trim().toLowerCase();
-        if (s.length() < 3) {
-            throw new BadRequestException("Subdomain must be at least 3 characters");
+    /**
+     * Called by {@link hcm.auth.event.AuthKafkaConsumers} on receipt of
+     * {@code TENANT_CREATED} from billing-service. Idempotent — safe on Kafka redelivery.
+     */
+    @Transactional
+    public void completeTenantRegistrationFromEvent(
+            UUID   tenantUuid,
+            String schemaName,
+            String slug,
+            String companyName,
+            String adminEmail,
+            String plan) {
+
+        // Idempotent guard — if we've already provisioned this tenant, no-op.
+        if (slug != null && tenantRepository.findBySlug(slug).isPresent()) {
+            log.debug("Tenant {} already provisioned in auth — ignoring redelivered TENANT_CREATED", slug);
+            return;
         }
-        // Block reserved subdomains
-        if (java.util.Set.of("www", "api", "admin", "auth", "app", "mail", "blog")
-                .contains(s)) {
-            throw new BadRequestException("Subdomain is reserved: " + s);
+
+        String planCode = plan == null || plan.isBlank() ? "TRIAL" : plan;
+
+        Tenant tenant = Tenant.builder()
+                .slug(slug)
+                .subdomain(slug)
+                .name(companyName)
+                .email(adminEmail)
+                .schemaName(schemaName)
+                .plan(Tenant.SubscriptionPlan.valueOf(planCode))
+                .tenantStatus(Tenant.TenantStatus.TRIAL)
+                .build();
+        // Preserve billing-service's tenant UUID so cross-service FKs align.
+        if (tenantUuid != null) {
+            tenant.setId(tenantUuid);
         }
-        return s;
+        tenant = tenantRepository.save(tenant);
+
+        tenantProvisioner.ensureProvisioned(schemaName);
+
+        // Per SRS §6, no default roles are seeded via Flyway. Provision the
+        // TENANT_ADMIN role fresh, granting it every currently-configured
+        // platform permission (see provisionTenantAdminRole).
+        Role tenantAdminRole = provisionTenantAdminRole(tenant);
+
+        // Admin user with a temporary password + is_first_login=true so the
+        // welcome email's reset link (or password change on first login) is
+        // required before any real access.
+        String tempPassword = (slug == null ? "TENANT" : slug.toUpperCase()) + "@123";
+        User admin = User.builder()
+                .tenantFk(tenant.getId())
+                .email(adminEmail)
+                .passwordHash(passwordEncoder.encode(tempPassword))
+                .firstName("Tenant")
+                .lastName("Admin")
+                .userStatus(User.UserStatus.ACTIVE)
+                .side(User.UserSide.TENANT)
+                .isFirstLogin(true)
+                .passwordChangedAt(LocalDateTime.now())
+                .build();
+        Set<Role> roles = new HashSet<>();
+        roles.add(tenantAdminRole);
+        admin.setRoles(roles);
+        userRepository.save(admin);
+
+        log.info("Tenant completed from event: slug={}, plan={}, admin={}",
+                slug, tenant.getPlan(), adminEmail);
     }
 
-    // ─────────────────────────────────────────────────────────
-    // LOGIN (password + optional MFA)
-    // ─────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════════════
+    // Login / MFA / Refresh / Logout / Me
+    // ═══════════════════════════════════════════════════════════════════════
+
     @Override
     @Transactional
     public AuthResponse login(LoginRequest request, HttpServletRequest httpReq, HttpServletResponse httpResp) {
 
         User user = userRepository.findTenantUserByEmail(request.getEmail()).orElse(null);
         if (user == null) {
-            loginAttemptService.record(request.getEmail(), UserSide.TENANT, null,
+            loginAttemptService.record(request.getEmail(), User.UserSide.TENANT, null,
                     false, LoginAttempt.FailureReason.NO_SUCH_USER, httpReq);
             throw new BadRequestException(GENERIC_AUTH_ERR);
         }
 
         try {
-            ensureTenantActive(user);
-        } catch (RuntimeException ex) {
-            loginAttemptService.record(request.getEmail(), UserSide.TENANT, user,
-                    false, LoginAttempt.FailureReason.TENANT_SUSPENDED, httpReq);
-            throw ex;
-        }
-        try {
             ensureLoginAllowed(user);
         } catch (RuntimeException ex) {
-            loginAttemptService.record(request.getEmail(), UserSide.TENANT, user,
+            loginAttemptService.record(request.getEmail(), User.UserSide.TENANT, user,
                     false, LoginAttempt.FailureReason.ACCOUNT_LOCKED, httpReq);
             throw ex;
         }
@@ -269,7 +256,7 @@ public class TenantAuthServiceImpl implements TenantAuthService {
         if (user.getPasswordHash() == null
                 || !passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
             handleFailedLogin(user);
-            loginAttemptService.record(request.getEmail(), UserSide.TENANT, user,
+            loginAttemptService.record(request.getEmail(), User.UserSide.TENANT, user,
                     false, LoginAttempt.FailureReason.BAD_PASSWORD, httpReq);
             throw new BadRequestException(GENERIC_AUTH_ERR);
         }
@@ -278,12 +265,11 @@ public class TenantAuthServiceImpl implements TenantAuthService {
         user.setLockedUntil(null);
 
         if (user.isMfaEnabled()) {
-            // Email-OTP MFA sends a fresh code now; TOTP MFA just gates the response.
             if (user.getMfaMethod() == User.MfaMethod.EMAIL) {
                 otpService.generateAndSendOtp(user, OtpToken.OtpPurpose.MFA);
             }
             userRepository.save(user);
-            loginAttemptService.record(request.getEmail(), UserSide.TENANT, user,
+            loginAttemptService.record(request.getEmail(), User.UserSide.TENANT, user,
                     false, LoginAttempt.FailureReason.MFA_REQUIRED, httpReq);
             return AuthResponse.builder()
                     .mfaRequired(true)
@@ -293,9 +279,8 @@ public class TenantAuthServiceImpl implements TenantAuthService {
 
         user.setLastLoginAt(LocalDateTime.now());
         userRepository.save(user);
-        loginAttemptService.record(request.getEmail(), UserSide.TENANT, user,
+        loginAttemptService.record(request.getEmail(), User.UserSide.TENANT, user,
                 true, LoginAttempt.FailureReason.OK, httpReq);
-        auditService.log(AuditAction.LOGIN_SUCCESS, user, java.util.Map.of("mfa", false));
         return tokenService.buildAuthResponse(user, httpReq, httpResp);
     }
 
@@ -306,22 +291,28 @@ public class TenantAuthServiceImpl implements TenantAuthService {
         User user = userRepository.findTenantUserByEmail(request.getEmail())
                 .orElseThrow(() -> new BadRequestException(GENERIC_AUTH_ERR));
 
-        ensureTenantActive(user);
         ensureLoginAllowed(user);
-
         try {
-            verifyMfaCode(user, request.getOtp());
+            if (user.getMfaMethod() == User.MfaMethod.TOTP) {
+                boolean ok = totpService.verifyCode(user.getMfaSecret(), request.getOtp())
+                          || totpService.consumeBackupCode(user, request.getOtp());
+                if (!ok) {
+                    throw new InvalidOtpException("Incorrect code. Please try again.");
+                }
+                userRepository.save(user);
+            } else {
+                otpService.verifyOtp(user, request.getOtp(), OtpToken.OtpPurpose.MFA);
+            }
         } catch (RuntimeException ex) {
-            loginAttemptService.record(request.getEmail(), UserSide.TENANT, user,
+            loginAttemptService.record(request.getEmail(), User.UserSide.TENANT, user,
                     false, LoginAttempt.FailureReason.MFA_BAD_CODE, httpReq);
             throw ex;
         }
 
         user.setLastLoginAt(LocalDateTime.now());
         userRepository.save(user);
-        loginAttemptService.record(request.getEmail(), UserSide.TENANT, user,
+        loginAttemptService.record(request.getEmail(), User.UserSide.TENANT, user,
                 true, LoginAttempt.FailureReason.OK, httpReq);
-        auditService.log(AuditAction.MFA_VERIFIED, user, java.util.Map.of());
         return tokenService.buildAuthResponse(user, httpReq, httpResp);
     }
 
@@ -345,60 +336,118 @@ public class TenantAuthServiceImpl implements TenantAuthService {
         return tokenService.buildUserInfo(user);
     }
 
-    // ─────────────────────────────────────────────────────────
-    // FORGOT / RESET PASSWORD
-    // ─────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════════════
+    // Forgot-password / Reset (SRS §3)
+    // ═══════════════════════════════════════════════════════════════════════
+
     @Override
     @Transactional
     public void sendPasswordResetOtp(String email) {
-        userRepository.findTenantUserByEmail(email).ifPresent(user -> {
-            otpService.generateAndSendOtp(user, OtpToken.OtpPurpose.RESET_PASSWORD);
-            auditService.log(AuditAction.PASSWORD_RESET_REQUESTED, user, java.util.Map.of());
-        });
+        // Silent no-op if the account doesn't exist — do not reveal existence.
+        Optional<User> maybeUser = userRepository.findTenantUserByEmail(email);
+        if (maybeUser.isEmpty()) {
+            log.debug("Password-reset OTP requested for unknown tenant email: {}", email);
+            return;
+        }
+        otpService.generateAndSendOtp(maybeUser.get(), OtpToken.OtpPurpose.RESET_PASSWORD);
+        log.info("Password-reset OTP sent to {}", email);
     }
 
     @Override
     @Transactional
     public void resetPassword(ResetPasswordRequest request) {
-
         if (!request.getNewPassword().equals(request.getConfirmPassword())) {
-            throw new ValidationException("Passwords do not match");
+            throw new ValidationException("New password and confirmation do not match");
         }
 
         User user = userRepository.findTenantUserByEmail(request.getEmail())
-                .orElseThrow(() -> new InvalidOtpException("Invalid or expired reset OTP"));
+                .orElseThrow(() -> new BadRequestException("Invalid OTP or email"));
 
         otpService.verifyOtp(user, request.getOtp(), OtpToken.OtpPurpose.RESET_PASSWORD);
 
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setPasswordChangedAt(LocalDateTime.now());
+        user.setIsFirstLogin(false);
         user.setFailedLoginAttempts(0);
         user.setLockedUntil(null);
-        if (user.getUserStatus() == UserStatus.LOCKED) {
-            user.setUserStatus(UserStatus.ACTIVE);
-        }
-
-        // Revoke all refresh tokens — force re-login on every device
-        refreshTokenRepository.revokeAllByUserId(user.getId());
+        // Invalidate every existing session for this user — force re-login with the new password.
+        long newVersion = user.getTokenVersion() + 1;
+        user.setTokenVersion(newVersion);
         userRepository.save(user);
+        tokenVersionStore.publish(user.getUuid(), newVersion);
 
-        auditService.log(AuditAction.PASSWORD_RESET_COMPLETED, user, java.util.Map.of());
-        log.info("Password reset completed for user: {}", user.getEmail());
+        log.info("Password reset successful for tenant user {}", request.getEmail());
     }
 
-    // ─────────────────────────────────────────────────────────
-    // HELPERS
-    // ─────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════════════
+    // Helpers
+    // ═══════════════════════════════════════════════════════════════════════
 
-    private void ensureTenantActive(User user) {
-        Tenant tenant = user.getTenant();
-        if (tenant == null) {
-            throw new BadRequestException(GENERIC_AUTH_ERR);
-        }
-        if (tenant.getTenantStatus() == Tenant.TenantStatus.SUSPENDED) {
-            throw new AccountInactiveException(
-                    "Your organization's account is suspended. Contact your administrator.");
-        }
+    /**
+     * Provisions the tenant's {@code TENANT_ADMIN} role, granting it every
+     * permission currently configured by the super admin at the platform level.
+     * If the role already exists (idempotent Kafka redelivery), returns it as-is.
+     *
+     * <p>Per SRS §6, no roles or permissions are seeded via Flyway. The super
+     * admin populates the master permission catalog through
+     * {@code POST /api/auth/platform/rbac/permissions} before any tenants
+     * register. This method reads that catalog at provisioning time — so
+     * TENANT_ADMIN always gets everything the platform currently offers.</p>
+     */
+    private Role provisionTenantAdminRole(Tenant tenant) {
+        return roleRepository
+                .findByCodeAndTenantFk("TENANT_ADMIN", tenant.getId())
+                .orElseGet(() -> {
+                    Set<Permission> allPerms = new HashSet<>(permissionRepository.findAll());
+                    Role role = Role.builder()
+                            .code("TENANT_ADMIN")
+                            .name("Tenant Admin")
+                            .description("Full administrative control within this tenant")
+                            .system(true)
+                            .tenantFk(tenant.getId())
+                            .permissions(allPerms)
+                            .build();
+                    Role saved = roleRepository.save(role);
+                    log.info("Provisioned TENANT_ADMIN role for tenant {} with {} permission(s)",
+                            tenant.getSlug(), allPerms.size());
+                    if (allPerms.isEmpty()) {
+                        // Not fatal — the tenant admin can be assigned permissions
+                        // later — but it's a smell worth surfacing to ops.
+                        log.warn("No platform permissions configured yet — TENANT_ADMIN " +
+                                "for tenant {} has NO permissions. Super admin must configure " +
+                                "the permission catalog via /api/auth/platform/rbac/permissions.",
+                                tenant.getSlug());
+                    }
+                    return saved;
+                });
+    }
+
+    private User createTenantAdminUser(Tenant tenant, TenantRegisterRequest req) {
+        String password = req.getAdminPassword() != null && !req.getAdminPassword().isBlank()
+                ? req.getAdminPassword()
+                : tenant.getSlug().toUpperCase() + "@123";
+
+        Role adminRole = provisionTenantAdminRole(tenant);
+
+        User admin = User.builder()
+                .tenantFk(tenant.getId())
+                .email(req.getAdminEmail())
+                .passwordHash(passwordEncoder.encode(password))
+                .firstName(safe(req.getAdminFirstName(), "Tenant"))
+                .lastName(safe(req.getAdminLastName(), "Admin"))
+                .phone(req.getAdminPhone())
+                .userStatus(User.UserStatus.ACTIVE)
+                .side(User.UserSide.TENANT)
+                // If the admin provided their own password we treat first-login as complete;
+                // otherwise force a reset on the temporary "SLUG@123" default.
+                .isFirstLogin(req.getAdminPassword() == null || req.getAdminPassword().isBlank())
+                .passwordChangedAt(LocalDateTime.now())
+                .build();
+
+        Set<Role> roles = new HashSet<>();
+        roles.add(adminRole);
+        admin.setRoles(roles);
+        return userRepository.save(admin);
     }
 
     private void ensureLoginAllowed(User user) {
@@ -406,72 +455,39 @@ public class TenantAuthServiceImpl implements TenantAuthService {
             throw new AccountLockedException(
                     "Account locked until " + user.getLockedUntil() + ". Try again later.");
         }
-        if (user.getUserStatus() == UserStatus.LOCKED) {
-            throw new AccountLockedException("Account is locked. Contact your HR Admin.");
+        if (user.getUserStatus() == User.UserStatus.LOCKED) {
+            throw new AccountLockedException("Account is locked. Contact support.");
         }
-        if (user.getUserStatus() == UserStatus.INACTIVE) {
-            throw new AccountInactiveException("Account is inactive. Contact your HR Admin.");
+        if (user.getUserStatus() == User.UserStatus.INACTIVE) {
+            throw new AccountInactiveException("Account is inactive. Contact support.");
         }
     }
 
     private void handleFailedLogin(User user) {
         int attempts = user.getFailedLoginAttempts() + 1;
         user.setFailedLoginAttempts(attempts);
-        if (attempts >= MAX_FAILED_LOGINS) {
-            user.setLockedUntil(LocalDateTime.now().plusMinutes(LOCK_MINUTES));
-            log.warn("Account locked: {} ({} failed attempts)", user.getEmail(), attempts);
+        if (attempts >= maxFailedLogins) {
+            user.setLockedUntil(LocalDateTime.now().plusMinutes(lockMinutes));
+            log.warn("Tenant account temporarily locked: {} ({} failed attempts)",
+                    user.getEmail(), attempts);
         }
         userRepository.save(user);
     }
 
-    /** Verify the submitted MFA code using whichever method the user opted into. */
-    private void verifyMfaCode(User user, String submittedCode) {
-        if (user.getMfaMethod() == User.MfaMethod.TOTP) {
-            boolean ok = totpService.verifyCode(user.getMfaSecret(), submittedCode)
-                      || totpService.consumeBackupCode(user, submittedCode);
-            if (!ok) {
-                throw new hcm.auth.exception.InvalidOtpException("Incorrect code. Please try again.");
-            }
-            // consumeBackupCode mutates user.backupCodesJson; persist before returning.
-            userRepository.save(user);
-        } else {
-            otpService.verifyOtp(user, submittedCode, OtpToken.OtpPurpose.MFA);
-        }
+    private void validate(TenantRegisterRequest req) {
+        if (req.getSubdomain() == null || req.getSubdomain().isBlank())
+            throw new ValidationException("Subdomain is required");
+        if (req.getOrgName() == null || req.getOrgName().isBlank())
+            throw new ValidationException("Organization name is required");
+        if (req.getAdminEmail() == null || req.getAdminEmail().isBlank())
+            throw new ValidationException("Admin email is required");
     }
 
-    private void registerSchemaDropOnRollback(String schemaName) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) return;
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status == STATUS_ROLLED_BACK) {
-                    log.warn("Transaction rolled back — dropping schema {}", schemaName);
-                    tenantSchemaService.safeDropSchema(schemaName);
-                }
-            }
-        });
+    private static String normalizeSlug(String s) {
+        return s.trim().toLowerCase().replaceAll("[^a-z0-9]", "");
     }
 
-    private String generateSlug(String orgName) {
-        String base = orgName.toLowerCase()
-                .replaceAll("[^a-z0-9\\s]", "")
-                .replaceAll("\\s+", "-")
-                .replaceAll("-+", "-")
-                .trim();
-        if (base.endsWith("-")) base = base.substring(0, base.length() - 1);
-
-        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6);
-        String slug   = base + "-" + suffix;
-        int attempts = 0;
-        while (tenantRepository.existsBySlug(slug) && attempts < 5) {
-            suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6);
-            slug   = base + "-" + suffix;
-            attempts++;
-        }
-        return slug;
-    }
-
-    private String generateSchemaName(String slug) {
-        return "tenant_" + slug.replace("-", "_");
+    private static String safe(String s, String fallback) {
+        return (s == null || s.isBlank()) ? fallback : s;
     }
 }

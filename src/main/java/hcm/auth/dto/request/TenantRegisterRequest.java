@@ -1,10 +1,12 @@
 package hcm.auth.dto.request;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import hcm.auth.entity.Tenant.SubscriptionPlan;
 import jakarta.validation.constraints.*;
 import lombok.Data;
 
 @Data
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class TenantRegisterRequest {
 
     // ── Organization ─────────────────────────────────────────
@@ -47,12 +49,4 @@ public class TenantRegisterRequest {
 
     // ── Plan (Trial by default; users can pick paid plan during trial) ──
     private SubscriptionPlan plan = SubscriptionPlan.TRIAL;
-
-    // ── Payment method (Razorpay) ────────────────────────────
-    /**
-     * Token from Razorpay Checkout — captured on the frontend before this request.
-     * Required: per the OTT model, no registration without a payment method on file.
-     */
-    @NotBlank(message = "Payment method is required to start your trial")
-    private String razorpayPaymentMethodId;
 }

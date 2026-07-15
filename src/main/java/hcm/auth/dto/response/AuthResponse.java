@@ -47,5 +47,11 @@ public class AuthResponse {
         private List<String> roles;
         private List<String> permissions;
         private boolean      mfaEnabled;
+        /**
+         * True when the user must reset their password before proceeding —
+         * either first-login (SRS §14) or password expired per tenant policy.
+         * The frontend must route to /reset-password until this is false.
+         */
+        private boolean      passwordResetRequired;
     }
 }

@@ -3,7 +3,6 @@ package hcm.auth.ratelimit;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import hcm.auth.audit.LoginAttemptService;
 import hcm.auth.dto.response.ApiResponse;
-import io.github.bucket4j.ConsumptionProbe;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,7 +17,6 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 @Component
 @Order(2)
@@ -48,15 +46,15 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         String key = keyFor(policy, request);
-        ConsumptionProbe probe = rateLimiter.tryConsume(policy, key);
+        RateLimitResult result = rateLimiter.tryConsume(policy, key);
 
-        if (probe.isConsumed()) {
-            response.addHeader("X-RateLimit-Remaining", String.valueOf(probe.getRemainingTokens()));
+        if (result.allowed()) {
+            response.addHeader("X-RateLimit-Remaining", String.valueOf(result.remaining()));
             chain.doFilter(request, response);
             return;
         }
 
-        long retryAfterSeconds = Math.max(1, TimeUnit.NANOSECONDS.toSeconds(probe.getNanosToWaitForRefill()));
+        long retryAfterSeconds = result.retryAfterSeconds();
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.addHeader(HttpHeaders.RETRY_AFTER, String.valueOf(retryAfterSeconds));

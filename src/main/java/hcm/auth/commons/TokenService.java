@@ -40,6 +40,7 @@ public class TokenService {
         String rawRefreshToken = jwtTokenProvider.generateRefreshToken();
 
         RefreshToken stored = RefreshToken.builder()
+                .userId(user.getId())
                 .user(user)
                 .tokenHash(HashUtil.sha256Hex(rawRefreshToken))
                 .expiresAt(LocalDateTime.now().plusSeconds(
@@ -63,12 +64,24 @@ public class TokenService {
     }
 
     public AuthResponse.UserInfo buildUserInfo(User user) {
-        List<String> roles = user.getRoles().stream().map(r -> r.getName()).collect(Collectors.toList());
+        // Spec §7 JWT payload: roles as uppercase codes ("HR_MANAGER"),
+        // permissions as MODULE.ACTION ("EMPLOYEE.VIEW"). The Permission
+        // entity exposes getCode() = module_code + "." + action_code.
+        List<String> roles = user.getRoles().stream()
+                .map(r -> r.getCode())
+                .collect(Collectors.toList());
         List<String> permissions = user.getRoles().stream()
                 .flatMap(r -> r.getPermissions().stream())
-                .map(p -> p.getName())
+                .map(p -> p.getCode())
                 .distinct()
                 .collect(Collectors.toList());
+
+        // Spec §14: force reset on first login OR when the tenant policy has
+        // aged the current password past its expiry timestamp.
+        boolean resetRequired =
+                Boolean.TRUE.equals(user.getIsFirstLogin())
+                || (user.getPasswordExpiresAt() != null
+                        && user.getPasswordExpiresAt().isBefore(LocalDateTime.now()));
 
         return AuthResponse.UserInfo.builder()
                 .id(user.getUuid())
@@ -81,6 +94,7 @@ public class TokenService {
                 .roles(roles)
                 .permissions(permissions)
                 .mfaEnabled(user.isMfaEnabled())
+                .passwordResetRequired(resetRequired)
                 .build();
     }
 

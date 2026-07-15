@@ -1,6 +1,6 @@
 package hcm.auth.entity;
 
-import hcm.common.entity.BaseEntity;
+import hcm.auth.commons.entity.BaseEntity;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -13,6 +13,12 @@ import java.time.LocalDateTime;
  * <p>Extends {@link BaseEntity} so it picks up the canonical UUID v7 PK, audit
  * columns, soft-delete and optimistic locking. The {@code tenantId} column on
  * BaseEntity is left null on this row — a tenant is not "inside" another tenant.</p>
+ *
+ * <p><b>Razorpay ownership fix (2026-07 rev):</b> the {@code razorpay_customer_id}
+ * and {@code razorpay_subscription_id} columns have been removed. Those live in
+ * billing-service's {@code tenant_subscriptions} and {@code payment_transactions}
+ * tables — auth-service does not need them. See
+ * {@code V__20260710_01__drop_razorpay_columns_from_auth_tenants.sql}.</p>
  */
 @Entity
 @Table(name = "tenants")
@@ -37,7 +43,7 @@ public class Tenant extends BaseEntity {
 
     /**
      * Dedicated Postgres schema name for this tenant's data.
-     * Format: "tenant_{slug-with-underscores}_{6-char-suffix}"
+     * Format: "company_{slug}"
      */
     @Column(name = "schema_name", unique = true, nullable = false, length = 100)
     private String schemaName;
@@ -85,13 +91,8 @@ public class Tenant extends BaseEntity {
     @Builder.Default
     private Integer maxEmployees = 15;
 
-    // ── Billing (Razorpay) ───────────────────────────────────
-    @Column(name = "razorpay_customer_id", length = 100)
-    private String razorpayCustomerId;
-
-    @Column(name = "razorpay_subscription_id", length = 100)
-    private String razorpaySubscriptionId;
-
+    // ── Payment method status ────────────────────────────────
+    // Actual Razorpay identifiers live in billing-service.
     @Column(name = "payment_method_id", length = 100)
     private String paymentMethodId;
 
@@ -112,22 +113,15 @@ public class Tenant extends BaseEntity {
     @Builder.Default
     private String timezone = "Asia/Kolkata";
 
-    /**
-     * Returns the UUID PK from {@link BaseEntity}. Kept for legacy code that
-     * referred to {@code getUuid()} pre-migration; new code should call
-     * {@link #getId()} directly.
-     */
-    public java.util.UUID getUuid() {
-        return getId();
-    }
+    public java.util.UUID getUuid() { return getId(); }
 
     public enum TenantStatus {
-        PENDING_VERIFICATION,  // signed up, waiting for OTP verify
-        TRIAL,                 // verified, 30-day free
-        ACTIVE,                // paid annual plan
-        PAST_DUE,              // payment failed, grace period
-        SUSPENDED,             // payment failed past grace, no login
-        CANCELLED              // tenant cancelled, schema retained for 90 days
+        PENDING_VERIFICATION,
+        TRIAL,
+        ACTIVE,
+        PAST_DUE,
+        SUSPENDED,
+        CANCELLED
     }
 
     public enum SubscriptionPlan {
@@ -135,9 +129,6 @@ public class Tenant extends BaseEntity {
     }
 
     public enum PaymentMethodStatus {
-        PENDING,        // captured at signup, awaiting first verification
-        ACTIVE,         // mandate active, can be auto-charged
-        FAILED,         // last charge failed
-        REVOKED         // tenant removed it
+        PENDING, ACTIVE, FAILED, REVOKED
     }
 }

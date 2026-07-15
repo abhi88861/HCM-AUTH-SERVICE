@@ -75,9 +75,62 @@ public class JwtTokenProvider {
                 .claim("side",        user.getSide().name())
                 .claim("roles",       roles)
                 .claim("permissions", permissions)
+                .claim("token_ver",   user.getTokenVersion())
                 .issuedAt(now)
                 .notBefore(now)
                 .expiration(new Date(now.getTime() + accessTokenExpiryMs))
+                .signWith(keys.privateKey(), Jwts.SIG.RS256)
+                .compact();
+    }
+
+    /**
+     * Issues a short-lived, clearly-scoped token for a platform staff member
+     * impersonating a tenant user (spec §A.2). Distinct from
+     * {@link #generateAccessToken(User)}:
+     * <ul>
+     *   <li>caller supplies the {@code jti} so it matches the
+     *       {@code impersonation_audit} row that was already written</li>
+     *   <li>caller supplies the TTL in minutes (always short — 15 min today)
+     *       instead of using the normal access-token expiry</li>
+     *   <li>carries {@code impersonated_by} / {@code impersonation} claims so
+     *       any service inspecting the token can tell it's an impersonation
+     *       session and who initiated it</li>
+     * </ul>
+     */
+    public String generateImpersonationToken(User targetUser, String impersonatorEmail,
+                                              String jti, int ttlMinutes) {
+
+        List<String> roles = targetUser.getRoles().stream().map(r -> r.getName()).collect(Collectors.toList());
+        List<String> permissions = targetUser.getRoles().stream()
+                .flatMap(r -> r.getPermissions().stream())
+                .map(p -> p.getName())
+                .distinct()
+                .collect(Collectors.toList());
+
+        Date now = new Date();
+        long ttlMs = ttlMinutes * 60_000L;
+
+        return Jwts.builder()
+                .header().keyId(keys.kid()).and()
+                .id(jti)
+                .issuer(issuer)
+                .audience().add(audience).and()
+                .subject(targetUser.getUuid().toString())
+                .claim("tenant_id",
+                       targetUser.getTenantUuid() != null ? targetUser.getTenantUuid().toString() : null)
+                .claim("tenant_schema",
+                       targetUser.getTenant() != null ? targetUser.getTenant().getSchemaName() : null)
+                .claim("email",       targetUser.getEmail())
+                .claim("full_name",   targetUser.getFullName())
+                .claim("side",        targetUser.getSide() != null ? targetUser.getSide().name() : null)
+                .claim("roles",       roles)
+                .claim("permissions", permissions)
+                .claim("token_ver",   targetUser.getTokenVersion())
+                .claim("impersonated_by", impersonatorEmail)
+                .claim("impersonation",   true)
+                .issuedAt(now)
+                .notBefore(now)
+                .expiration(new Date(now.getTime() + ttlMs))
                 .signWith(keys.privateKey(), Jwts.SIG.RS256)
                 .compact();
     }

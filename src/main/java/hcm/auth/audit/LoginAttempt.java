@@ -2,7 +2,7 @@ package hcm.auth.audit;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import hcm.auth.entity.User;
-import hcm.common.entity.BaseEntity;
+import hcm.auth.commons.entity.BaseEntity;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -48,7 +48,7 @@ public class LoginAttempt extends BaseEntity {
     @Column(name = "user_agent", length = 500)
     private String userAgent;
 
-    /** Legacy accessor — delegates to {@link hcm.common.entity.BaseEntity#getId()}. */
+    /** Legacy accessor — delegates to {@link hcm.auth.commons.entity.BaseEntity#getId()}. */
     public java.util.UUID getUuid() { return getId(); }
 
     public enum FailureReason {

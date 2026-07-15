@@ -58,7 +58,7 @@ public class SecurityConfig {
                 .frameOptions(f -> f.deny())
                 .referrerPolicy(r -> r.policy(
                     org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
-                .permissionsPolicy(p -> p.policy(
+                .permissionsPolicyHeader(p -> p.policy(
                     "geolocation=(), camera=(), microphone=(), payment=()"))
             )
             .sessionManagement(session ->

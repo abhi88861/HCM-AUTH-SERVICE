@@ -1,7 +1,7 @@
 package hcm.auth.entity;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import hcm.common.entity.BaseEntity;
+import hcm.auth.commons.entity.BaseEntity;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -63,7 +63,7 @@ public class OtpToken extends BaseEntity {
         return !used && !isExpired() && !isExhausted();
     }
 
-    /** Legacy accessor — delegates to {@link hcm.common.entity.BaseEntity#getId()}. */
+    /** Legacy accessor — delegates to {@link hcm.auth.commons.entity.BaseEntity#getId()}. */
     public java.util.UUID getUuid() { return getId(); }
 
     public enum OtpPurpose {

@@ -27,7 +27,9 @@ public class AuditEventListener {
     public void on(AuditEvent event) {
         try {
             repository.save(AuditLog.builder()
+                    .tenantFk(event.getTenant() != null ? event.getTenant().getId() : null)
                     .tenant(event.getTenant())
+                    .userId(event.getUser() != null ? event.getUser().getId() : null)
                     .user(event.getUser())
                     .actorEmail(event.getActorEmail())
                     .action(event.getAction())

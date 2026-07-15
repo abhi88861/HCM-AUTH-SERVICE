@@ -37,7 +37,7 @@ public class InternalTenantController {
      * Called by employee-service after each onboard/terminate.
      */
     @PutMapping("/{tenantUuid}/employee-count")
-    @PreAuthorize("hasAnyAuthority('ROLE_ORG_ADMIN','ROLE_HR_ADMIN','ROLE_HR_EXECUTIVE')")
+    @PreAuthorize("hasAnyAuthority('TENANT_ADMIN','HR_MANAGER')")
     @Transactional
     public ResponseEntity<Void> updateEmployeeCount(
             @PathVariable UUID tenantUuid,
